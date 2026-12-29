@@ -107,7 +107,7 @@ func TestWriteSettingValueUsesSettingType(t *testing.T) {
 		{"string drops marking quotes", constructorArgHint{Name: "version", IsString: true}, `"1.27"`, "1.27"},
 		{"address keeps a number-looking value", constructorArgHint{Name: "version", IsObject: true}, "0123", "0123"},
 		{"list stores an array", constructorArgHint{Name: "version", IsList: true}, "1.20", []any{"1.20"}},
-		{"object list stores an array of addresses", constructorArgHint{Name: "files", IsList: true}, "builder:binary,frontend:assets", []any{"builder:binary", "frontend:assets"}},
+		{"object list stores an array of addresses", constructorArgHint{Name: "files", IsList: true}, "dag://builder/binary,dag://frontend/assets", []any{"dag://builder/binary", "dag://frontend/assets"}},
 		{"int is typed from the value", constructorArgHint{Name: "version"}, "42", int64(42)},
 		{"float is typed from the value", constructorArgHint{Name: "version"}, "1.5", 1.5},
 		{"bool is typed from the value", constructorArgHint{Name: "version"}, "true", true},
@@ -156,16 +156,18 @@ func TestWorkspaceSettingHintObjectList(t *testing.T) {
 	t.Parallel()
 
 	dag := workspaceSettingHintTypeTestDag(t)
-	hint, ok := buildHintFromArg(&core.FunctionArg{
-		Name:    "files",
-		TypeDef: objectResult(t, dag, "arg-files", listTypeDef(t, dag, objectTypeDef(t, dag, "File"))),
-	})
-	require.True(t, ok)
-	require.True(t, hint.IsList)
-	require.False(t, hint.IsString)
-	require.False(t, hint.IsObject)
-	require.Equal(t, "[]File", hint.TypeLabel)
-	require.Equal(t, `["./file"]`, hint.ExampleValue)
+	for name, example := range addressSupportedObjectSettingExamples {
+		hint, ok := buildHintFromArg(&core.FunctionArg{
+			Name:    "arg",
+			TypeDef: objectResult(t, dag, "arg-"+name, listTypeDef(t, dag, objectTypeDef(t, dag, name))),
+		})
+		require.True(t, ok, name)
+		require.True(t, hint.IsList, name)
+		require.False(t, hint.IsString, name)
+		require.False(t, hint.IsObject, name)
+		require.Equal(t, "[]"+name, hint.TypeLabel)
+		require.Equal(t, "["+example+"]", hint.ExampleValue)
+	}
 }
 
 func workspaceSettingHintTypeTestDag(t *testing.T) *dagql.Server {

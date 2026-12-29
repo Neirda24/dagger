@@ -1004,34 +1004,56 @@ func New(
 func (WorkspaceSuite) TestWorkspaceSettingsObjectListValues(ctx context.Context, t *testctx.T) {
 	const pkgConfig = `[modules.packager]
 source = "modules/packager"
+
+[modules.builder]
+source = "modules/builder"
 `
+	packager := workspaceSettingsFileListModule("modules/packager", "packager")
+	builder := workspaceSettingsModuleFixture{relDir: "modules/builder", name: "builder", main: `package main
+
+import "dagger/builder/internal/dagger"
+
+type Builder struct{}
+
+func (*Builder) Binary() *dagger.File {
+	return dag.Directory().WithNewFile("out", "binary").File("out")
+}
+
+func (*Builder) Readme() *dagger.File {
+	return dag.Directory().WithNewFile("out", "readme").File("out")
+}
+`}
+	addresses := []any{"dag://builder/binary", "dag://builder/readme"}
 
 	t.Run("object list settings are discoverable", func(ctx context.Context, t *testctx.T) {
-		workdir := newWorkspaceSettingsWorkdir(ctx, t, pkgConfig, workspaceSettingsFileListModule("modules/packager", "packager"))
+		workdir := newWorkspaceSettingsWorkdir(ctx, t, pkgConfig, packager, builder)
 
 		out, err := hostDaggerExec(ctx, t, workdir, "module", "settings", "packager")
 		require.NoError(t, err)
 		require.Contains(t, string(out), "files")
 	})
 
-	t.Run("variadic values for an object list setting store an array of addresses", func(ctx context.Context, t *testctx.T) {
-		workdir := newWorkspaceSettingsWorkdir(ctx, t, pkgConfig, workspaceSettingsFileListModule("modules/packager", "packager"))
+	t.Run("variadic values for an object list setting resolve when the module is called", func(ctx context.Context, t *testctx.T) {
+		workdir := newWorkspaceSettingsWorkdir(ctx, t, pkgConfig, packager, builder)
 
-		_, err := hostDaggerExec(ctx, t, workdir, "module", "settings", "packager", "files", "builder:binary", "frontend:assets")
+		_, err := hostDaggerExec(ctx, t, workdir, "module", "settings", "packager", "files", "dag://builder/binary", "dag://builder/readme")
 		require.NoError(t, err)
-		require.Equal(t,
-			[]any{"builder:binary", "frontend:assets"},
-			readInstalledWorkspaceConfig(t, workdir).Modules["packager"].Settings["files"])
+		require.Equal(t, addresses, readInstalledWorkspaceConfig(t, workdir).Modules["packager"].Settings["files"])
+
+		_, err = hostDaggerExec(ctx, t, workdir, "workspace", "doctor")
+		require.NoError(t, err)
+
+		out, err := hostDaggerOutput(ctx, t, workdir, "api", "call", "packager", "contents")
+		require.NoError(t, err)
+		require.Equal(t, "binary,readme", strings.TrimSpace(string(out)))
 	})
 
 	t.Run("a bracketed value for an object list setting is read as an array literal", func(ctx context.Context, t *testctx.T) {
-		workdir := newWorkspaceSettingsWorkdir(ctx, t, pkgConfig, workspaceSettingsFileListModule("modules/packager", "packager"))
+		workdir := newWorkspaceSettingsWorkdir(ctx, t, pkgConfig, packager, builder)
 
-		_, err := hostDaggerExec(ctx, t, workdir, "module", "settings", "packager", "files", `[builder:binary, frontend:assets]`)
+		_, err := hostDaggerExec(ctx, t, workdir, "module", "settings", "packager", "files", `[dag://builder/binary, dag://builder/readme]`)
 		require.NoError(t, err)
-		require.Equal(t,
-			[]any{"builder:binary", "frontend:assets"},
-			readInstalledWorkspaceConfig(t, workdir).Modules["packager"].Settings["files"])
+		require.Equal(t, addresses, readInstalledWorkspaceConfig(t, workdir).Modules["packager"].Settings["files"])
 	})
 }
 
@@ -1218,19 +1240,34 @@ func workspaceSettingsFileListModule(relDir, name string) workspaceSettingsModul
 		name:   name,
 		main: `package main
 
-import "dagger/` + name + `/internal/dagger"
+import (
+	"context"
+	"strings"
+
+	"dagger/` + name + `/internal/dagger"
+)
 
 type Packager struct {
 	Files []*dagger.File
 }
 
 func New(
-	// Artifacts to package, each an address string (a path or a
-	// "<module>:<function>" reference).
+	// Artifacts to package.
 	// +optional
 	files []*dagger.File,
 ) *Packager {
 	return &Packager{Files: files}
+}
+
+func (m *Packager) Contents(ctx context.Context) (string, error) {
+	contents := make([]string, len(m.Files))
+	for i, file := range m.Files {
+		var err error
+		if contents[i], err = file.Contents(ctx); err != nil {
+			return "", err
+		}
+	}
+	return strings.Join(contents, ","), nil
 }
 `,
 	}

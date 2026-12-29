@@ -1,10 +1,7 @@
 kind: Added
-body: |
-  Module wiring now supports lists of objects (e.g. `[File!]`): a constructor
-  argument typed as a list of `File`, `Directory`, `Container`, `Service`, or
-  other address-backed objects can be wired from workspace settings with an
-  array of `"dag://<module>/<function>"` references, each element resolving
-  through the same address decoders as single-object settings.
+body: |-
+  `dagger module settings` lists and sets constructor arguments that take a list of objects with an address, such as `[File!]` or `[Service!]`
+  Give one address per object: `dagger module settings packager files dag://builder/binary dag://docs/readme`. Such a list already worked when written by hand in `dagger.toml`.
 time: 2026-09-23T09:00:00Z
 custom:
   Author: eternalphane
