@@ -32,6 +32,9 @@ const (
 	// minInlineChecksRollupHeight is the floor the rollup never condenses below:
 	// the CHECKS header alone, whose tally is the at-a-glance outcome.
 	minInlineChecksRollupHeight = 1
+	// liveCheckMessageLines bounds a check's message in the live tree: the
+	// report has all of it.
+	liveCheckMessageLines = 3
 )
 
 // checksReport renders the CHECKS heading plus the surfaced-check list for the
@@ -80,7 +83,7 @@ func (fe *frontendPretty) renderCheckNode(ctx tuist.Context, out TermOutput, r *
 	fmt.Fprintln(out, fe.checkStatusLine(out, r, node, indent))
 	if !node.Failed() {
 		pipe := out.String(VertBoldBar).Foreground(termenv.ANSIGreen).String()
-		for _, line := range checkMessageLines(node.Span) {
+		for _, line := range fe.shownCheckMessage(node.Span) {
 			fmt.Fprintf(out, "%s  %s %s\n", indent, pipe, line)
 		}
 	}
@@ -149,6 +152,34 @@ func checkMessageLines(span *dagui.Span) []string {
 		lines[i] = dagui.SanitizeInline(line)
 	}
 	return lines
+}
+
+// shownCheckMessage is the end of a check's message, or all of it in the report.
+func (fe *frontendPretty) shownCheckMessage(span *dagui.Span) []string {
+	lines := checkMessageLines(span)
+	if fe.finalRender {
+		return lines
+	}
+	return lines[max(0, len(lines)-liveCheckMessageLines):]
+}
+
+// renderInlineCheckMessage renders the end of a check's message beneath its live, collapsed row.
+func (s *SpanTreeView) renderInlineCheckMessage(ctx tuist.Context, r *renderer, row *dagui.TraceRow) []string {
+	// The report has its CHECKS section, and an expanded row its logs.
+	if s.finalRender || row.Expanded || row.Span.IsRunningOrEffectsRunning() || row.Span.IsFailedOrCausedFailure() {
+		return nil
+	}
+	lines := s.fe.shownCheckMessage(row.Span)
+	if len(lines) == 0 {
+		return nil
+	}
+	prefix := s.inlineRollupPrefix(r, row)
+	if width := s.inlineRollupContext(ctx, prefix).Width; width > 0 {
+		for i, line := range lines {
+			lines[i] = ansi.Truncate(line, width, "…")
+		}
+	}
+	return s.frameInlineRollup(prefix, lines)
 }
 
 // checkStatusLine renders a check's one-line status: its icon (red ✘ / yellow
