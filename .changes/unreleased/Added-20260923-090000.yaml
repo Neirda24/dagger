@@ -1,0 +1,8 @@
+kind: Added
+body: |-
+  `dagger module settings` lists and sets constructor arguments that take a list of objects with an address, such as `[File!]` or `[Service!]`
+  Give one address per object: `dagger module settings packager files dag://builder/binary dag://docs/readme`. Such a list already worked when written by hand in `dagger.toml`.
+time: 2026-09-23T09:00:00Z
+custom:
+  Author: eternalphane
+  PR: 14324
