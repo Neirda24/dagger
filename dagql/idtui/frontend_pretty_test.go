@@ -3899,3 +3899,103 @@ func TestChecksReportShowsMessage(t *testing.T) {
 		t.Fatalf("a failed check shows its message twice:\n%s", joined)
 	}
 }
+
+// TestLiveCheckShowsEndOfMessage pins that a check that passed shows the end of
+// its message in the live tree, once, while the report has all of it.
+func TestLiveCheckShowsEndOfMessage(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	const width = 60
+	start := time.Unix(100, 0)
+	message := strings.Repeat("a test\n", 1797) + "second to last " + strings.Repeat("wide ", 30) + "\n\nOK (1797 tests)\n"
+	setup := func(t *testing.T, name string, edit func(*dagui.SpanSnapshot)) *frontendPretty {
+		t.Helper()
+		db := dagui.NewDB()
+		root := dagui.SpanSnapshot{
+			ID: prettyTestSpanID(1), TraceID: prettyTestTraceID(), Name: "dagger check", StartTime: start,
+		}
+		check := dagui.SpanSnapshot{
+			ID: prettyTestSpanID(2), TraceID: prettyTestTraceID(), ParentID: root.ID, Name: name, CheckName: name,
+			CheckPassed: true, CheckMessage: message, StartTime: start, EndTime: start.Add(time.Second), Final: true,
+		}
+		if edit != nil {
+			edit(&check)
+		}
+		running := dagui.SpanSnapshot{
+			ID: prettyTestSpanID(3), TraceID: prettyTestTraceID(), ParentID: root.ID, Name: "slow", CheckName: "slow",
+			StartTime: start,
+		}
+		db.ImportSnapshots([]dagui.SpanSnapshot{root, check, running})
+		db.SetPrimarySpan(root.ID)
+
+		fe := newWithTerminal(io.Discard, db, tuist.NewHeadlessTerminal(width, 24))
+		fe.FrontendOpts.Verbosity = dagui.ShowCompletedVerbosity
+		fe.FrontendOpts.GCThreshold = time.Hour
+		fe.autoFocus = false
+		fe.setWindowSizeLocked(windowSize{Width: width, Height: 24})
+		fe.recalculateViewLocked()
+		return fe
+	}
+	frame := func(fe *frontendPretty) string {
+		return stripANSICodes(strings.Join(fe.tui.Frame(), "\n"))
+	}
+
+	t.Run("passed", func(t *testing.T) {
+		got := frame(setup(t, "unit", nil))
+		require.Contains(t, got, "slow")
+		require.Contains(t, got, "second to last")
+		require.Contains(t, got, "…")
+		require.Equal(t, 1, strings.Count(got, "OK (1797 tests)"), got)
+		require.NotContains(t, got, "a test")
+		for _, line := range strings.Split(got, "\n") {
+			require.LessOrEqual(t, ansi.StringWidth(line), width, line)
+		}
+	})
+	t.Run("unknown width", func(t *testing.T) {
+		got := strings.Join(setup(t, "unit", nil).tui.RenderLines(), "\n")
+		require.Contains(t, got, "OK (1797 tests)")
+		require.NotContains(t, got, "a test")
+	})
+	t.Run("failed", func(t *testing.T) {
+		got := frame(setup(t, "unit", func(check *dagui.SpanSnapshot) {
+			check.CheckPassed = false
+			check.Status = sdktrace.Status{Code: codes.Error, Description: "1 test failed"}
+		}))
+		require.Contains(t, got, "unit")
+		require.NotContains(t, got, "OK (1797 tests)")
+	})
+	t.Run("running", func(t *testing.T) {
+		got := frame(setup(t, "unit", func(check *dagui.SpanSnapshot) {
+			check.CheckPassed, check.EndTime, check.Final = false, time.Time{}, false
+		}))
+		require.Contains(t, got, "unit")
+		require.NotContains(t, got, "OK (1797 tests)")
+	})
+	t.Run("expanded", func(t *testing.T) {
+		fe := setup(t, "unit", nil)
+		_, _ = io.WriteString(fe.logs.spanLogs(prettyTestSpanID(2)), message)
+		fe.setExpanded(prettyTestSpanID(2), true)
+		fe.recalculateViewLocked()
+		got := frame(fe)
+		require.Equal(t, 1, strings.Count(got, "OK (1797 tests)"), got)
+	})
+	t.Run("sub-check", func(t *testing.T) {
+		fe := setup(t, "ci", nil)
+		fe.db.ImportSnapshots([]dagui.SpanSnapshot{{
+			ID: prettyTestSpanID(4), TraceID: prettyTestTraceID(), ParentID: prettyTestSpanID(2), Name: "ci:unit", CheckName: "ci:unit",
+			CheckPassed: true, CheckMessage: "1\n2\n3\n4\nOK (4 tests)", StartTime: start, EndTime: start.Add(time.Second), Final: true,
+		}})
+		fe.recalculateViewLocked()
+		got := frame(fe)
+		require.Contains(t, got, "┃ 3\n")
+		require.Contains(t, got, "OK (4 tests)")
+		require.NotContains(t, got, "┃ 2\n")
+	})
+	t.Run("report", func(t *testing.T) {
+		fe := setup(t, "unit", nil)
+		require.Contains(t, frame(fe), "OK (1797 tests)")
+		var buf strings.Builder
+		require.NoError(t, fe.FinalRender(&buf))
+		require.Equal(t, 1, strings.Count(buf.String(), "OK (1797 tests)"))
+		require.Equal(t, 1797, strings.Count(buf.String(), "a test\n"))
+	})
+}

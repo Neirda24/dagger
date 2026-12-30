@@ -918,6 +918,11 @@ func (s *SpanTreeView) renderRowExtras(ctx tuist.Context, r *renderer, row *dagu
 		ctx.Lines(inlineChecks...)
 	}
 
+	if message := s.renderInlineCheckMessage(ctx, r, row); len(message) > 0 {
+		s.selfLineCount += len(message)
+		ctx.Lines(message...)
+	}
+
 	if inlineGenerators := s.renderInlineGenerators(ctx, r, row); len(inlineGenerators) > 0 {
 		rolledUp = true
 		s.selfLineCount += len(inlineGenerators)
